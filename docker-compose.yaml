@@ -1,0 +1,84 @@
+version: "3.9"
+
+services:
+  # ---------------------------------------------------
+  # 🧠 MongoDB Service (standalone)
+  # ---------------------------------------------------
+  mongo:
+    image: mongo:7.0
+    container_name: mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: deals_central_db
+      MONGO_INITDB_ROOT_PASSWORD: deals_central_db_otrctech
+      MONGO_INITDB_DATABASE: scraperdb
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
+    ports:
+      - "27017:27017"
+    networks:
+      - scraper_net
+
+  # ---------------------------------------------------
+  # 🖥️ Multi-Chrome GUI + controller service
+  # ---------------------------------------------------
+  multi-chrome-scraper:
+    build: .
+    container_name: multi-chrome
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    environment:
+      - TZ=America/New_York
+      - MONGO_URI=mongodb://deals_central_db:deals_central_db_otrctech@mongo:27017/scraperdb
+    ports:
+      - "6080:6080"  # noVNC (http://localhost:6080/vnc.html)
+      - "5900:5900"  # VNC (for external clients)
+      - "9001:9001"  # Chrome stable
+      - "9101:9101"  # Chrome beta
+      - "9201:9201"  # Chrome dev
+      - "8090:8090"  # internal API
+    networks:
+      - scraper_net
+
+  # ---------------------------------------------------
+  # 🔍 CeX Scraper Service
+  # ---------------------------------------------------
+  cex-scraper:
+    build:
+      context: ./cex-scraper
+    container_name: cex-scraper
+    restart: no
+    depends_on:
+      - mongo
+      - multi-chrome-scraper
+    environment:
+      - WEBSITE_NAME=cex_uk
+      - DEBUG_CEX=1
+      - SEARCH_TERM_CEX=ps5; xbox series x; nintendo switch oled; iphone 15 pro max; galaxy s24; pixel 8 pro; odyssey g9; canon eos r6; sony a7 iv
+      - CEX_MIN_PRICE=30
+      - CEX_MAX_PAGES_PER_TERM=2
+      - CHROME_PORTS=9001,9101,9201
+      - SCRAPER_CONCURRENCY=3
+      - CEX_PAGES=2
+      # MongoDB connection through Docker network (important!)
+      - MONGO_URI=mongodb://deals_central_db:deals_central_db_otrctech@mongo:27017/scraperdb
+      - MONGO_DB=scraperdb
+      - MONGO_COLLECTION=scraped_data
+    command: ["/bin/sh", "-c", "while true; do /usr/local/bin/cex-scraper; echo 'Restarting in 10m...'; sleep 10m; done"]
+    # command: ["/bin/sh", "-c", "while true; do /usr/local/bin/cex-scraper; echo 'Restarting in 12h...'; sleep 12h; done"]
+    ports:
+      - "8091:8090"
+    networks:
+      - scraper_net
+
+# --------------------------------------------------
+# 🌍 Shared Network + Persistent Volume
+# --------------------------------------------------
+networks:
+  scraper_net:
+    driver: bridge
+
+volumes:
+  mongo_data:
